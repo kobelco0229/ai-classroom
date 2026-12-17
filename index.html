@@ -1,0 +1,1023 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI แยกต้นข้าวกับหญ้า</title>
+<meta name="description" content="ห้องเรียน AI: ใช้โมเดล RF-DETR ตรวจจับวัตถุจากวิดีโอและกล้อง ทำงานในเบราว์เซอร์ ไม่ต้องติดตั้งโปรแกรม">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23123d2a'/%3E%3Cpath d='M12 20V9M12 13c-3 0-5-2-5-5 3 0 5 2 5 5zM12 11c0-3 2-5 5-5 0 3-2 5-5 5z' fill='none' stroke='%23b8f26b' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+/* เปิดการใช้หลายคอร์: ลง service worker ที่ใส่ header COOP/COEP แล้วโหลดหน้าใหม่ 1 ครั้ง */
+(function () {
+  try {
+    if (window.crossOriginIsolated || !window.isSecureContext || !("serviceWorker" in navigator)) return;
+    if (sessionStorage.getItem("coi-reloaded")) return;
+    navigator.serviceWorker.register("coi-sw.js").then(function () {
+      return navigator.serviceWorker.ready;
+    }).then(function () {
+      if (!window.crossOriginIsolated) { sessionStorage.setItem("coi-reloaded", "1"); location.reload(); }
+    }).catch(function () {});
+  } catch (e) {}
+})();
+</script>
+<style>
+@font-face{font-family:"Plex Thai";font-weight:400;font-display:swap;src:url(fonts/ibm-plex-sans-thai-thai-400-normal.woff2) format("woff2");unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:"Plex Thai";font-weight:400;font-display:swap;src:url(fonts/ibm-plex-sans-thai-latin-400-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"Plex Thai";font-weight:600;font-display:swap;src:url(fonts/ibm-plex-sans-thai-thai-600-normal.woff2) format("woff2");unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:"Plex Thai";font-weight:600;font-display:swap;src:url(fonts/ibm-plex-sans-thai-latin-600-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"Plex Thai";font-weight:700;font-display:swap;src:url(fonts/ibm-plex-sans-thai-thai-700-normal.woff2) format("woff2");unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
+@font-face{font-family:"Plex Thai";font-weight:700;font-display:swap;src:url(fonts/ibm-plex-sans-thai-latin-700-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+:root{
+  --field:#123d2a; --field-2:#1c5a3d; --leaf:#b8f26b; --straw:#f4f2ea; --paper:#ffffff;
+  --ink:#16201b; --muted:#5f6b64; --line:#e0e2d8; --go:#1f7a4c; --hot:#ff5a36; --stage:#0d1511;
+  --r:16px;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{font:16px/1.55 "Plex Thai","Leelawadee UI","Noto Sans Thai",Tahoma,system-ui,sans-serif;background:var(--straw);color:var(--ink);overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ===================== หน้าโหลด ===================== -->
+<style>
+#loader{position:fixed;inset:0;z-index:100;background:var(--field);color:#fff;display:flex;align-items:center;justify-content:center;padding:24px}
+#loader .box{width:min(520px,100%);text-align:center}
+#loader .sprout{width:84px;height:84px;margin:0 auto 18px;border-radius:24px;background:rgba(255,255,255,.08);display:grid;place-items:center}
+#loader .sprout svg{width:52px;height:52px;animation:grow 1.6s ease-in-out infinite alternate}
+@keyframes grow{from{transform:scale(.86)}to{transform:scale(1.04)}}
+#loader h1{font-size:28px;line-height:1.2;margin:0 0 6px}
+#loader p{margin:0;color:#cfe3d6}
+.bar{height:14px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden;margin:22px 0 10px}
+.bar i{display:block;height:100%;width:0;background:var(--leaf);border-radius:99px;transition:width .2s}
+#ldDetail{font-variant-numeric:tabular-nums;font-size:14px;color:#cfe3d6}
+#ldError{margin-top:18px;background:rgba(255,90,54,.16);border:1px solid rgba(255,90,54,.5);border-radius:12px;padding:12px 14px;text-align:left;font-size:15px}
+#ldError button{margin-top:10px}
+</style>
+<div id="loader">
+  <div class="box">
+    <div class="sprout"><svg viewBox="0 0 24 24" fill="none" stroke="#b8f26b" stroke-width="1.8" stroke-linecap="round"><path d="M12 21V9"/><path d="M12 13c-3.3 0-5.5-2.2-5.5-5.5 3.3 0 5.5 2.2 5.5 5.5z"/><path d="M12 11c0-3.3 2.2-5.5 5.5-5.5 0 3.3-2.2 5.5-5.5 5.5z"/></svg></div>
+    <h1 id="ldTitle">กำลังเตรียมสมอง AI</h1>
+    <p id="ldStep">ดาวน์โหลดโมเดล (ครั้งแรกนานหน่อย ครั้งต่อไปจะเร็วขึ้น)</p>
+    <div class="bar"><i id="ldBar"></i></div>
+    <div id="ldDetail">0 / 57 MB</div>
+    <div id="ldError" class="hidden"></div>
+  </div>
+</div>
+
+<!-- ===================== หัวเว็บ ===================== -->
+<style>
+header{background:var(--field);color:#fff}
+.hd{max-width:1320px;margin:0 auto;padding:16px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.hd .mark{width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,.08);display:grid;place-items:center;flex:none}
+.hd h1{font-size:clamp(22px,3vw,32px);line-height:1.1;margin:0;font-weight:700}
+.hd .sub{color:#bcd6c6;font-size:14px;margin-top:3px}
+.hd .grow{flex:1}
+.chip{display:inline-flex;align-items:center;gap:8px;background:rgba(255,255,255,.1);border-radius:99px;padding:7px 14px;font-size:14px;white-space:nowrap}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--leaf)}
+.teacher-btn{display:inline-flex;align-items:center;gap:8px;background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:12px;padding:8px 14px;min-height:44px;font-weight:600}
+.teacher-btn:hover{background:rgba(255,255,255,.08)}
+.teacher-btn svg{width:18px;height:18px}
+</style>
+<header>
+  <div class="hd">
+    <div class="mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#b8f26b" stroke-width="1.8" stroke-linecap="round"><path d="M12 21V9"/><path d="M12 13c-3.3 0-5.5-2.2-5.5-5.5 3.3 0 5.5 2.2 5.5 5.5z"/><path d="M12 11c0-3.3 2.2-5.5 5.5-5.5 0 3.3-2.2 5.5-5.5 5.5z"/></svg></div>
+    <div>
+      <h1 id="appTitle">AI แยกต้นข้าวกับหญ้า</h1>
+      <div class="sub">โมเดล RF-DETR · AI คิดในคอมเครื่องนี้ ไม่ส่งภาพออกไปไหน</div>
+    </div>
+    <div class="grow"></div>
+    <span class="chip" id="engineChip"><i></i><span>กำลังโหลด…</span></span>
+    <button class="teacher-btn" id="openTeacher" title="ตั้งค่าสำหรับครู">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>ตั้งค่า (ครู)</button>
+  </div>
+</header>
+
+<!-- ===================== พื้นที่หลัก ===================== -->
+<style>
+.wrap{max-width:1320px;margin:0 auto;padding:18px 20px 48px;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px}
+@media (max-width:980px){.wrap{grid-template-columns:minmax(0,1fr);padding:14px 12px 40px}}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.mode{display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px;border-radius:14px;border:2px solid var(--line);background:var(--paper);font-size:18px;font-weight:600;color:var(--muted)}
+.mode svg{width:24px;height:24px}
+.mode.on{border-color:var(--field);background:var(--field);color:#fff}
+.stage{position:relative;background:var(--stage);border-radius:var(--r);overflow:hidden;width:100%;aspect-ratio:16/9;margin:0 auto;user-select:none}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;background:#000}
+.stage.has .media{display:block}
+.stage canvas.ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#dbe7df;text-align:center;padding:24px}
+.empty .t{font-size:22px;font-weight:600;color:#fff}
+.empty p{margin:0;color:#9fb3a7;max-width:460px}
+.stage.has .empty{display:none}
+.stage.drag{outline:4px dashed var(--leaf);outline-offset:-14px}
+.thinking{position:absolute;left:12px;top:12px;background:rgba(0,0,0,.6);color:#fff;font-size:14px;padding:5px 12px;border-radius:99px;display:none;align-items:center;gap:8px}
+.thinking i{width:9px;height:9px;border-radius:50%;background:var(--leaf);animation:blink .8s infinite alternate}
+@keyframes blink{to{opacity:.25}}
+.stage.has .thinking.on{display:inline-flex}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+.flash.go{animation:fl .35s ease-out}
+@keyframes fl{from{opacity:.9}to{opacity:0}}
+.shutter{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:rgba(255,255,255,.2);display:none}
+.shutter::after{content:"";position:absolute;inset:7px;border-radius:50%;background:#fff}
+.shutter:active{transform:translateX(-50%) scale(.92)}
+.stage.has .shutter{display:block}
+.shutter-hint{position:absolute;left:50%;bottom:100px;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;font-size:13px;padding:4px 10px;border-radius:99px;display:none;white-space:nowrap}
+.stage.has .shutter-hint{display:block}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--paper);font-weight:600;font-size:16px;white-space:nowrap}
+.btn:hover{border-color:#c6cabd}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.go{background:var(--go);border-color:var(--go);color:#fff}
+.btn.go:hover{background:#196640}
+.btn.round{width:52px;padding:0;border-radius:50%;min-height:52px}
+.btn svg{width:20px;height:20px}
+.btn.danger{color:#b42318}
+.seek{flex:1;min-width:140px;accent-color:var(--go);height:28px}
+.time{font-variant-numeric:tabular-nums;color:var(--muted);font-size:14px;min-width:96px;text-align:center}
+.seg{display:inline-flex;background:#e8e7de;border-radius:12px;padding:4px;gap:4px}
+.seg button{border:0;background:transparent;border-radius:9px;padding:8px 12px;font-size:14px;font-weight:600;color:var(--muted);min-height:38px}
+.seg button.on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.sel{min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--paper);padding:0 12px;font-size:15px;max-width:260px}
+.tog{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:15px;cursor:pointer;user-select:none}
+.tog input{width:20px;height:20px;accent-color:var(--go)}
+.note{font-size:14px;color:var(--muted);margin:8px 0 0}
+</style>
+<div class="wrap">
+<main>
+  <div class="modes" role="tablist">
+    <button class="mode on" data-mode="video" role="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg>วิดีโอ</button>
+    <button class="mode" data-mode="camera" role="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>กล้องถ่ายรูป</button>
+  </div>
+
+  <!-- ---------- วิดีโอ ---------- -->
+  <section id="pVideo">
+    <div class="stage" id="vStage">
+      <div class="empty">
+        <div class="t">ลากไฟล์วิดีโอมาวางตรงนี้</div>
+        <p>หรือกดปุ่มด้านล่าง แล้วกดเล่น AI จะตีกรอบสิ่งที่เจอในแต่ละภาพ</p>
+        <button class="btn go" id="vPick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>เลือกไฟล์วิดีโอ</button>
+      </div>
+      <video id="video" class="media" playsinline muted preload="auto"></video>
+      <canvas class="ov" id="vOv"></canvas>
+      <div class="thinking" id="vThink"><i></i>AI กำลังคิด…</div>
+    </div>
+    <input type="file" id="vFile" accept="video/*" class="hidden">
+    <div class="ctrl">
+      <button class="btn go round" id="vPlay" disabled title="เล่น / หยุด (Space)" aria-label="เล่นหรือหยุด">
+        <svg id="icPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="icPause" class="hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      </button>
+      <span class="time" id="vTime">0:00 / 0:00</span>
+      <input type="range" class="seek" id="vSeek" min="0" max="0" step="0.01" value="0" disabled aria-label="ตำแหน่งวิดีโอ">
+    </div>
+    <div class="ctrl">
+      <div class="seg" id="vModeSeg" title="เลือกวิธีเล่น">
+        <button data-v="sync" class="on">ทีละภาพ (กรอบตรงเป๊ะ)</button>
+        <button data-v="real">ความเร็วจริง</button>
+      </div>
+      <button class="btn" id="vSnap" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13.5" r="3.5"/></svg>เก็บภาพนี้</button>
+      <button class="btn" id="vChange">เปลี่ยนวิดีโอ</button>
+    </div>
+    <p class="note" id="vModeNote">โหมดทีละภาพ: วิดีโอจะเดินช้าลง เพื่อรอให้ AI คิดเสร็จทุกภาพ กรอบจึงตรงกับภาพเสมอ</p>
+
+    <style>
+      .tl{margin-top:16px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+      .tl h3{margin:0 0 8px;font-size:16px}
+      .tl .head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+      .lanes{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;margin-top:8px}
+      .lanes .lb{font-size:14px;font-weight:600;text-align:right}
+      #tl{width:100%;height:64px;display:block;border-radius:8px;background:#eeede5;cursor:pointer;grid-column:2;grid-row:1 / span 2}
+      .sum{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:10px;font-size:15px}
+      .sum b{font-weight:700}
+      .dot{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+    </style>
+    <div class="tl hidden" id="tlBox">
+      <div class="head"><h3>AI เจออะไร ช่วงไหนของวิดีโอ</h3><span id="tlCover"></span></div>
+      <div class="lanes" id="lanes"><span class="lb" id="lane1"></span><canvas id="tl" aria-label="ไทม์ไลน์ผลการตรวจจับ คลิกเพื่อข้ามไปช่วงนั้น"></canvas><span class="lb" id="lane2"></span></div>
+      <div class="sum" id="tlSum"></div>
+    </div>
+  </section>
+
+  <!-- ---------- กล้อง ---------- -->
+  <section id="pCamera" class="hidden">
+    <div class="stage" id="cStage">
+      <div class="empty">
+        <div class="t">กล้องยังปิดอยู่</div>
+        <p id="camHelp">กดเปิดกล้อง แล้วกด "อนุญาต" ให้เว็บใช้กล้อง</p>
+        <button class="btn go" id="cStartBig">เปิดกล้อง</button>
+      </div>
+      <video id="cam" class="media" playsinline muted autoplay></video>
+      <canvas class="ov" id="cOv"></canvas>
+      <div class="thinking" id="cThink"><i></i>AI ตรวจสด</div>
+      <div class="flash" id="flash"></div>
+      <span class="shutter-hint">กดปุ่มขาวเพื่อถ่ายรูป (หรือกด Enter)</span>
+      <button class="shutter" id="shutter" aria-label="ถ่ายรูป"></button>
+    </div>
+    <div class="ctrl">
+      <button class="btn go" id="cStart">เปิดกล้อง</button>
+      <select class="sel" id="cDev" aria-label="เลือกกล้อง"><option value="">กล้องเริ่มต้น</option></select>
+      <label class="tog"><input type="checkbox" id="cLive" checked>ให้ AI ตรวจสดบนจอ</label>
+      <span style="flex:1"></span>
+      <button class="btn" id="cUpload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>ตรวจรูปจากเครื่อง</button>
+      <input type="file" id="cFile" accept="image/*" multiple class="hidden">
+    </div>
+  </section>
+
+  <!-- ---------- คลังภาพ ---------- -->
+  <style>
+    .gh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:26px 0 12px}
+    .gh h2{margin:0;font-size:20px}
+    .gh .n{color:var(--muted)}
+    .gh .acts{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+    .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+    .shot{background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+    .shot img{width:100%;aspect-ratio:4/3;object-fit:contain;background:#111;display:block;cursor:zoom-in}
+    .shot .m{padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+    .shot .src{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .chips{display:flex;flex-wrap:wrap;gap:6px}
+    .cp{font-size:13px;font-weight:600;color:#fff;border-radius:99px;padding:2px 10px}
+    .cp.none{background:#ecebe3;color:var(--muted)}
+    .shot .b{display:flex;gap:6px}
+    .shot .b .btn{min-height:36px;padding:0 12px;font-size:14px}
+    .gempty{border:2px dashed #d5d6cb;border-radius:14px;padding:20px;text-align:center;color:var(--muted)}
+  </style>
+  <div class="gh">
+    <h2>ภาพที่เก็บไว้</h2><span class="n" id="gN">0 ภาพ</span>
+    <div class="acts">
+      <button class="btn" id="gCsv" disabled>ดาวน์โหลดผลเป็นตาราง (CSV)</button>
+      <button class="btn danger" id="gClear" disabled>ลบทั้งหมด</button>
+    </div>
+  </div>
+  <div class="gal" id="gal"></div>
+  <div class="gempty" id="gEmpty">กด "เก็บภาพนี้" ในวิดีโอ หรือถ่ายรูปจากกล้อง แล้วภาพพร้อมกรอบจะมาอยู่ตรงนี้</div>
+</main>
+
+<!-- ===================== แผงผล ===================== -->
+<style>
+aside{display:flex;flex-direction:column;gap:14px}
+@media (min-width:981px){aside{position:sticky;top:14px;align-self:start}}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card h3{margin:0 0 12px;font-size:17px}
+.counts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cnt{border-radius:14px;padding:12px 14px;background:#f6f5ef;border-left:6px solid #999}
+.cnt .n{font-size:44px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.cnt .l{font-size:15px;font-weight:600;margin-top:4px}
+.alert{display:none;margin-top:12px;border-radius:14px;background:var(--hot);color:#fff;padding:12px 14px;font-weight:700;font-size:17px;line-height:1.35}
+.alert.on{display:block;animation:pulse 1.4s ease-in-out infinite}
+.alert small{display:block;font-weight:500;font-size:14px;opacity:.9}
+@keyframes pulse{50%{filter:brightness(1.12)}}
+.speed{display:flex;align-items:baseline;gap:8px}
+.speed .big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.speed .unit{color:var(--muted)}
+.learn{font-size:14.5px;color:#334038;margin:0;padding-left:18px}
+.learn li{margin:4px 0}
+.conf-row{display:flex;justify-content:space-between;align-items:baseline}
+.conf-row b{font-size:22px;font-variant-numeric:tabular-nums}
+#conf{width:100%;accent-color:var(--go);height:30px}
+.scale{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}
+</style>
+<aside>
+  <div class="card">
+    <h3>AI เจออะไรในภาพนี้</h3>
+    <div class="counts" id="counts"></div>
+    <div class="alert" id="alert"></div>
+  </div>
+  <div class="card">
+    <h3>ความมั่นใจขั้นต่ำ</h3>
+    <div class="conf-row"><span>แสดงกรอบที่ AI มั่นใจตั้งแต่</span><b id="confVal">50%</b></div>
+    <input type="range" id="conf" min="0.1" max="0.95" step="0.05" value="0.5" aria-label="ความมั่นใจขั้นต่ำ">
+    <div class="scale"><span>เห็นเยอะ แต่ผิดบ่อย</span><span>เห็นน้อย แต่แม่น</span></div>
+  </div>
+  <div class="card">
+    <h3>AI คิด 1 ภาพใช้เวลา</h3>
+    <div class="speed"><span class="big" id="spd">–</span><span class="unit">วินาที</span></div>
+    <div class="note" id="spdNote">ยังไม่ได้เริ่มตรวจ</div>
+  </div>
+  <div class="card">
+    <h3>อ่านผลยังไง</h3>
+    <ul class="learn">
+      <li><b>กรอบ</b> คือตำแหน่งที่ AI คิดว่าเจอสิ่งนั้น</li>
+      <li><b>ตัวเลข %</b> คือ AI มั่นใจแค่ไหน ยิ่งมากยิ่งมั่นใจ</li>
+      <li>ลองเลื่อน <b>ความมั่นใจขั้นต่ำ</b> แล้วดูว่ากรอบหายหรือเพิ่มขึ้นยังไง</li>
+      <li>AI ก็ผิดได้! ลองหาภาพที่ AI ทายผิด แล้วคิดว่าทำไม</li>
+    </ul>
+  </div>
+</aside>
+</div>
+
+<!-- ===================== ตั้งค่าครู ===================== -->
+<style>
+dialog{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:90vh;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(10,20,15,.5)}
+.dlg{padding:20px 22px}
+.dlg h2{margin:0 0 4px;font-size:22px}
+.dlg .lead{color:var(--muted);margin:0 0 14px;font-size:14px}
+.dlg h4{margin:18px 0 8px;font-size:15px}
+.fld{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.fld input[type=text]{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px}
+.crow{display:grid;grid-template-columns:44px 40px minmax(0,1fr) auto;gap:8px;align-items:center;margin:8px 0}
+.crow .id{font-size:13px;color:var(--muted)}
+.crow input[type=color]{width:40px;height:40px;border:1px solid var(--line);border-radius:10px;padding:2px;background:#fff}
+.crow input[type=text]{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:16px}
+.radio{display:flex;flex-direction:column;gap:8px}
+.radio label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.radio input{margin-top:4px;width:18px;height:18px;accent-color:var(--go)}
+.radio small{display:block;color:var(--muted)}
+.sys{font-size:13.5px;color:var(--muted);background:#f6f5ef;border-radius:10px;padding:10px 12px;line-height:1.7}
+.dlg .foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}
+.share{display:flex;gap:8px}
+.share input{flex:1;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:13px;color:var(--muted)}
+</style>
+<dialog id="teacher">
+  <div class="dlg">
+    <h2>ตั้งค่าสำหรับครู</h2>
+    <p class="lead">ค่าที่ตั้งจะจำไว้ในเครื่องนี้ ถ้าจะใช้กับทุกเครื่อง ให้ส่ง "ลิงก์สำหรับนักเรียน" ด้านล่าง</p>
+
+    <div class="fld"><label for="tPreset"><b>ชุดคลาสของโมเดล</b></label>
+      <select class="sel" id="tPreset" style="max-width:none">
+        <option value="rice">ต้นข้าว / หญ้า</option>
+        <option value="mushroom">ก้อนเห็ด: มีรา / ไม่มีรา</option>
+        <option value="custom">กำหนดเอง</option>
+      </select>
+    </div>
+    <div id="tClasses"></div>
+    <p class="note">ไฟล์โมเดลไม่ได้เก็บชื่อคลาสไว้ id 1 คือคลาสที่ชื่อขึ้นก่อนตามตัวอักษรใน Roboflow (เช่น Grass) id 2 คือคลาสถัดไป (เช่น Rice) ลองกับภาพที่รู้คำตอบ ถ้าสลับกันให้แก้ชื่อตรงนี้</p>
+    <div class="fld"><label for="tTitle"><b>หัวข้อบนหน้าเว็บ</b></label><input type="text" id="tTitle" maxlength="60"></div>
+    <div class="fld"><label for="tAlert"><b>ข้อความใต้คำเตือน</b></label><input type="text" id="tAlert" maxlength="60"></div>
+
+    <h4>เครื่องคิดของ AI</h4>
+    <div class="radio">
+      <label><input type="radio" name="eng" value="cpu"><span><b>CPU</b> (แนะนำ เสถียรทุกเครื่อง)<small>ใช้หลายคอร์ของคอม ความเร็วราว 0.3–2 วินาทีต่อภาพ</small></span></label>
+      <label><input type="radio" name="eng" value="gpu"><span><b>การ์ดจอ (WebGPU)</b> ทดลอง<small>เร็วกว่ามากถ้าเครื่องรองรับ ถ้าใช้ไม่ได้จะกลับไปใช้ CPU ให้เอง · เปลี่ยนแล้วหน้าเว็บจะโหลดใหม่</small></span></label>
+    </div>
+    <div class="sys" id="tSys" style="margin-top:10px"></div>
+
+    <h4>ลิงก์สำหรับนักเรียน (ใช้ค่าที่ตั้งไว้ตอนนี้)</h4>
+    <div class="share"><input type="text" id="tLink" readonly><button class="btn" id="tCopy">คัดลอก</button></div>
+
+    <div class="foot">
+      <button class="btn danger" id="tClearCache">ล้างไฟล์โมเดลในเครื่อง</button>
+      <button class="btn" id="tReset">คืนค่าเริ่มต้น</button>
+      <button class="btn go" id="tClose">เสร็จแล้ว</button>
+    </div>
+  </div>
+</dialog>
+
+<style>
+.lightbox{position:fixed;inset:0;background:rgba(5,10,8,.9);display:none;align-items:center;justify-content:center;z-index:90;padding:24px;cursor:zoom-out}
+.lightbox.on{display:flex}
+.lightbox img{max-width:100%;max-height:100%;border-radius:10px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:#16201b;color:#fff;padding:12px 18px;border-radius:12px;opacity:0;transition:.25s;z-index:95;max-width:92vw;pointer-events:none;font-size:15px}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+<div class="lightbox" id="lb"><img alt="ภาพขยาย"></div>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+{
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (s) => String(s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+
+// ------------------------------------------------------------------ ค่าตั้งต้น
+const PRESETS = {
+  rice: { title: "AI แยกต้นข้าวกับหญ้า", alertMsg: "จุดที่เครื่องควรพ่นยา",
+    classes: { 1: { name: "หญ้า", color: "#ff5a36", alert: true }, 2: { name: "ต้นข้าว", color: "#2f8cff", alert: false } } },
+  mushroom: { title: "AI ตรวจหาราบนก้อนเห็ด", alertMsg: "ก้อนที่ควรคัดออก",
+    classes: { 1: { name: "มีรา", color: "#e5484d", alert: true }, 2: { name: "ไม่มีรา", color: "#2f8cff", alert: false } } },
+};
+const KEY = "ai-classroom-v1";
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const S = {
+  mode: "video", vMode: "sync", conf: 0.5, engine: "cpu",
+  preset: "rice", title: PRESETS.rice.title, alertMsg: PRESETS.rice.alertMsg, classes: clone(PRESETS.rice.classes),
+  last: { video: null, camera: null }, shots: [],
+};
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || "null");
+  if (s) for (const k of ["conf", "engine", "preset", "title", "alertMsg", "classes", "vMode"]) if (s[k] !== undefined) S[k] = s[k];
+} catch (e) {}
+// ค่าจากลิงก์ของครู (?preset=rice&conf=0.5&n1=..&n2=..&t=..)
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get("preset") && PRESETS[q.get("preset")]) {
+    S.preset = q.get("preset"); const p = PRESETS[S.preset];
+    S.classes = clone(p.classes); S.title = p.title; S.alertMsg = p.alertMsg;
+  }
+  if (q.get("conf")) { const c = parseFloat(q.get("conf")); if (c > 0 && c < 1) S.conf = c; }
+  if (q.get("n1") || q.get("n2")) {
+    S.preset = "custom";
+    if (q.get("n1")) S.classes[1].name = q.get("n1").slice(0, 40);
+    if (q.get("n2")) S.classes[2].name = q.get("n2").slice(0, 40);
+  }
+  if (q.get("t")) S.title = q.get("t").slice(0, 60);
+  if (q.get("a")) S.alertMsg = q.get("a").slice(0, 60);
+}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ conf: S.conf, engine: S.engine, preset: S.preset, title: S.title, alertMsg: S.alertMsg, classes: S.classes, vMode: S.vMode })); } catch (e) {} };
+const cls = (id) => S.classes[id] || { name: "คลาส " + id, color: "#8a918c", alert: false };
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
+const fit = (w, h, m) => { const s = Math.min(1, m / Math.max(w, h)); return [Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))]; };
+const fmt = (t) => { t = isFinite(t) ? t : 0; return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`; };
+const countsOf = (dets) => { const c = {}; for (const d of dets || []) c[d.class_id] = (c[d.class_id] || 0) + 1; return c; };
+let toastT;
+const toast = (m, ms = 2800) => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ms); };
+
+// ------------------------------------------------------------------ AI (onnxruntime-web)
+const AI = { ort: null, session: null, meta: null, ep: "", threads: 1, size: 512, q: Promise.resolve(), times: [] };
+const prep = document.createElement("canvas"); prep.width = prep.height = 512;
+const pctx = prep.getContext("2d", { willReadFrequently: true });
+
+function setLoad(frac, detail, step) {
+  $("#ldBar").style.width = Math.round(frac * 100) + "%";
+  if (detail !== undefined) $("#ldDetail").textContent = detail;
+  if (step) $("#ldStep").textContent = step;
+}
+function loadFail(html, retry = true) {
+  const e = $("#ldError"); e.innerHTML = html + (retry ? '<br><button class="btn" id="ldRetry">ลองใหม่</button>' : "");
+  e.classList.remove("hidden");
+  $("#ldTitle").textContent = "ยังเปิด AI ไม่ได้";
+  const r = $("#ldRetry"); if (r) r.onclick = () => location.reload();
+}
+
+async function fetchParts(parts, cacheName, onBytes) {
+  let cache = null;
+  try { if ("caches" in window) cache = await caches.open(cacheName); } catch (e) {}
+  const total = parts.reduce((a, p) => a + p.size, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    let res = null;
+    try { res = cache && (await cache.match(p.url)); } catch (e) {}
+    const fromCache = !!res;
+    if (!res) {
+      res = await fetch(p.url);
+      if (!res.ok) throw new Error(`โหลด ${p.url} ไม่ได้ (HTTP ${res.status})`);
+    }
+    const start = off;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      out.set(value, off); off += value.length; onBytes(off, total);
+    }
+    if (off - start !== p.size) throw new Error(`ไฟล์ ${p.url} ไม่ครบ (ได้ ${off - start} จาก ${p.size} ไบต์) ลองล้างแคชแล้วโหลดใหม่`);
+    if (cache && !fromCache) {
+      try { await cache.put(p.url, new Response(out.slice(start, off))); } catch (e) {}
+    }
+  }
+  return out;
+}
+
+function checkTensor() {
+  const N = 512 * 512, f = new Float32Array(3 * N);
+  for (let c = 0; c < 3; c++) for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++)
+    f[c * N + y * 512 + x] = 1.6 * Math.sin(0.031 * x + 1.7 * c) * Math.cos(0.023 * y - c) + 0.4 * Math.sin(0.11 * (x + y));
+  return f;
+}
+function topProbs(logits, k) {
+  const best = [];
+  for (let q = 0; q < AI.meta.num_queries; q++) {
+    let m = -Infinity;
+    for (let c = 1; c < AI.meta.num_slots; c++) m = Math.max(m, logits[q * AI.meta.num_slots + c]);
+    best.push(1 / (1 + Math.exp(-m)));
+  }
+  return best.sort((a, b) => b - a).slice(0, k);
+}
+
+async function initAI() {
+  if (location.protocol === "file:") {
+    loadFail("เปิดไฟล์ตรง ๆ ไม่ได้ ต้องเปิดผ่านลิงก์เว็บ (https://…) — ดูวิธีเอาขึ้นเว็บในไฟล์ <b>วิธีใช้.md</b>", false);
+    return;
+  }
+  try {
+    setLoad(0.01, "", "กำลังอ่านข้อมูลโมเดล…");
+    AI.meta = await (await fetch("model/model.json", { cache: "no-cache" })).json();
+    const MB = (b) => (b / 1e6).toFixed(0);
+    const modelBytes = await fetchParts(AI.meta.parts, "ai-model-" + AI.meta.version, (n, t) =>
+      setLoad(0.05 + 0.75 * (n / t), `${MB(n)} / ${MB(t)} MB`, "ดาวน์โหลดสมอง AI (ครั้งแรกนานหน่อย ครั้งต่อไปจะเร็วขึ้น)"));
+
+    let useGpu = S.engine === "gpu" && !!navigator.gpu;
+    if (S.engine === "gpu" && !navigator.gpu) toast("เบราว์เซอร์นี้ไม่รองรับ WebGPU จึงใช้ CPU แทน", 4000);
+    const base = new URL("./ort/", location.href).href;
+
+    if (useGpu) {
+      try {
+        setLoad(0.82, "", "กำลังเตรียมการ์ดจอ…");
+        const wasm = await fetchParts(AI.meta.gpu_wasm_parts, "ai-ort-" + AI.meta.version, (n, t) => setLoad(0.82 + 0.08 * (n / t), `ตัวรัน ${MB(n)} / ${MB(t)} MB`));
+        const ort = await import("./ort/ort.webgpu.min.mjs");
+        ort.env.wasm.wasmPaths = base;
+        ort.env.wasm.wasmBinary = wasm.buffer;
+        AI.ort = ort;
+        const created = ort.InferenceSession.create(modelBytes, { executionProviders: ["webgpu"], graphOptimizationLevel: "all" });
+        AI.session = await Promise.race([created, sleep(90000).then(() => { throw new Error("หมดเวลา"); })]);
+        AI.ep = "การ์ดจอ (WebGPU)";
+        setLoad(0.94, "", "ตรวจความถูกต้องของการ์ดจอ…");
+        const out = await AI.session.run({ input: new ort.Tensor("float32", checkTensor(), [1, 3, 512, 512]) });
+        const got = topProbs(out.labels.data, 5), exp = AI.meta.check_top5;
+        const diff = Math.max(...got.map((v, i) => Math.abs(v - exp[i])));
+        if (!(diff < 0.03)) throw new Error("ผลจากการ์ดจอไม่ตรง (ต่าง " + diff.toFixed(3) + ")");
+      } catch (e) {
+        console.warn("WebGPU ใช้ไม่ได้:", e);
+        S.engine = "cpu"; save();
+        sessionStorage.setItem("gpu-failed", String(e && e.message || e));
+        location.reload();
+        return;
+      }
+    } else {
+      setLoad(0.84, "", "กำลังเตรียมเครื่องคิด…");
+      const ort = await import("./ort/ort.wasm.min.mjs");
+      ort.env.wasm.wasmPaths = base;
+      if (window.crossOriginIsolated) {
+        AI.threads = Math.max(1, Math.min(8, navigator.hardwareConcurrency || 2));
+        ort.env.wasm.numThreads = AI.threads;
+      } else ort.env.wasm.numThreads = 1;
+      ort.env.wasm.proxy = true; // ให้ AI คิดใน worker หน้าเว็บจะไม่ค้าง
+      AI.ort = ort;
+      AI.session = await ort.InferenceSession.create(modelBytes, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+      AI.ep = "CPU " + AI.threads + " คอร์";
+    }
+    setLoad(0.97, "", "อุ่นเครื่อง AI…");
+    const t0 = performance.now();
+    await AI.session.run({ input: new AI.ort.Tensor("float32", checkTensor(), [1, 3, 512, 512]) });
+    noteSpeed(performance.now() - t0);
+    setLoad(1, "", "พร้อมแล้ว!");
+    $("#engineChip span").textContent = "AI พร้อม · " + AI.ep;
+    const gf = sessionStorage.getItem("gpu-failed");
+    if (gf) { sessionStorage.removeItem("gpu-failed"); toast("การ์ดจอใช้ไม่ได้กับเครื่องนี้ จึงกลับมาใช้ CPU (" + gf + ")", 5000); }
+    setTimeout(() => $("#loader").classList.add("hidden"), 250);
+  } catch (e) {
+    console.error(e);
+    loadFail("เกิดปัญหา: " + esc(e && e.message || e) + "<br>ลองรีเฟรชหน้า ถ้ายังไม่ได้ให้ครูกด ⚙ ตั้งค่า → ล้างไฟล์โมเดลในเครื่อง");
+  }
+}
+
+function noteSpeed(ms) {
+  AI.times.push(ms); if (AI.times.length > 8) AI.times.shift();
+  const avg = AI.times.reduce((a, b) => a + b, 0) / AI.times.length;
+  $("#spd").textContent = (avg / 1000).toFixed(2);
+  const fps = 1000 / avg;
+  $("#spdNote").textContent = fps >= 1 ? `≈ ${fps.toFixed(1)} ภาพต่อวินาที · ${AI.ep}` : `≈ 1 ภาพทุก ${(avg / 1000).toFixed(1)} วินาที · ${AI.ep}`;
+}
+
+// แปลงภาพ → ตัวเลข → ให้ AI คิด → ได้กรอบ
+function detect(src, w, h) {
+  const job = AI.q.then(async () => {
+    pctx.drawImage(src, 0, 0, 512, 512);
+    const px = pctx.getImageData(0, 0, 512, 512).data;
+    const N = 512 * 512, f = new Float32Array(3 * N);
+    const [m0, m1, m2] = AI.meta.means, [s0, s1, s2] = AI.meta.stds;
+    for (let i = 0, j = 0; i < N; i++, j += 4) {
+      f[i] = (px[j] / 255 - m0) / s0;
+      f[N + i] = (px[j + 1] / 255 - m1) / s1;
+      f[2 * N + i] = (px[j + 2] / 255 - m2) / s2;
+    }
+    const t0 = performance.now();
+    const out = await AI.session.run({ input: new AI.ort.Tensor("float32", f, [1, 3, 512, 512]) });
+    const ms = performance.now() - t0;
+    noteSpeed(ms);
+    const res = { boxes: out.dets.data, logits: out.labels.data, w, h, ms };
+    res.dets = decode(res);
+    return res;
+  });
+  AI.q = job.catch(() => {});
+  return job;
+}
+function decode(res) {
+  const { boxes, logits, w, h } = res, C = AI.meta.num_slots, dets = [];
+  for (let q = 0; q < AI.meta.num_queries; q++) {
+    let bc = 1, bl = -Infinity;
+    for (let c = 1; c < C; c++) if (logits[q * C + c] > bl) { bl = logits[q * C + c]; bc = c; }
+    const p = 1 / (1 + Math.exp(-bl));
+    if (p < S.conf) continue;
+    const cx = boxes[q * 4], cy = boxes[q * 4 + 1], bw = boxes[q * 4 + 2], bh = boxes[q * 4 + 3];
+    const cl = (v, m) => Math.max(0, Math.min(m, v));
+    dets.push({ class_id: bc, score: p, box: [cl((cx - bw / 2) * w, w), cl((cy - bh / 2) * h, h), cl((cx + bw / 2) * w, w), cl((cy + bh / 2) * h, h)] });
+  }
+  return dets.sort((a, b) => b.score - a.score);
+}
+
+// ------------------------------------------------------------------ วาดกรอบ
+function drawBoxes(ctx, dets, sx, sy, ox, oy, lw, fs) {
+  ctx.textBaseline = "top";
+  ctx.font = `700 ${fs}px "Plex Thai","Leelawadee UI",Tahoma,sans-serif`;
+  for (const d of dets) {
+    const c = cls(d.class_id);
+    const x1 = ox + d.box[0] * sx, y1 = oy + d.box[1] * sy, x2 = ox + d.box[2] * sx, y2 = oy + d.box[3] * sy;
+    ctx.fillStyle = hexA(c.color, 0.14); ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.lineWidth = lw; ctx.strokeStyle = c.color; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const text = `${c.name} ${Math.round(d.score * 100)}%`, pad = Math.round(fs * 0.4);
+    const tw = ctx.measureText(text).width + pad * 2, th = Math.round(fs * 1.5);
+    const lx = Math.max(0, Math.min(x1 - lw / 2, ctx.canvas.width - tw)), ly = y1 - th >= 0 ? y1 - th : y1;
+    ctx.fillStyle = c.color; ctx.fillRect(lx, ly, tw, th);
+    ctx.fillStyle = "#fff"; ctx.fillText(text, lx + pad, ly + (th - fs) / 2 + 1);
+  }
+}
+function overlay(canvas, media, res) {
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+  const ctx = canvas.getContext("2d"); ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!res || !media.videoWidth) return;
+  const vw = media.videoWidth, vh = media.videoHeight, s = Math.min(W / vw, H / vh) * dpr;
+  const ox = (W * dpr - vw * s) / 2, oy = (H * dpr - vh * s) / 2;
+  drawBoxes(ctx, res.dets, (s * vw) / res.w, (s * vh) / res.h, ox, oy, 3 * dpr, Math.round(15 * dpr));
+}
+function fitStage(stage, w, h) { stage.style.aspectRatio = `${w} / ${h}`; stage.style.maxWidth = `calc(68vh * ${(w / h).toFixed(4)})`; }
+
+// ------------------------------------------------------------------ แผงผล
+function renderCounts() {
+  const res = S.last[S.mode], c = countsOf(res && res.dets), ids = [1, 2];
+  $("#counts").innerHTML = ids.map((id) => `<div class="cnt" style="border-left-color:${cls(id).color}"><div class="n">${c[id] || 0}</div><div class="l">${esc(cls(id).name)}</div></div>`).join("");
+  const hit = ids.filter((id) => cls(id).alert && c[id] > 0);
+  const a = $("#alert");
+  if (hit.length) { a.innerHTML = "พบ" + hit.map((id) => `${esc(cls(id).name)} ${c[id]} จุด`).join(", ") + (S.alertMsg ? `<small>${esc(S.alertMsg)}</small>` : ""); a.classList.add("on"); }
+  else a.classList.remove("on");
+}
+function applyTexts() {
+  $("#appTitle").textContent = S.title; document.title = S.title;
+  $("#confVal").textContent = Math.round(S.conf * 100) + "%"; $("#conf").value = S.conf;
+  $("#lane1").textContent = cls(1).name; $("#lane2").textContent = cls(2).name;
+}
+function refreshAll() {
+  for (const k of ["video", "camera"]) if (S.last[k]) S.last[k].dets = decode(S.last[k]);
+  overlay($("#vOv"), video, S.last.video); overlay($("#cOv"), cam, S.last.camera);
+  applyTexts(); renderCounts(); drawTL(); renderGallery();
+}
+$("#conf").addEventListener("input", (e) => { S.conf = parseFloat(e.target.value); save(); refreshAll(); });
+
+// ------------------------------------------------------------------ สลับโหมด
+document.querySelectorAll(".mode").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+function setMode(m) {
+  S.mode = m;
+  document.querySelectorAll(".mode").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  $("#pVideo").classList.toggle("hidden", m !== "video"); $("#pCamera").classList.toggle("hidden", m !== "camera");
+  if (m !== "video") stopVideo();
+  if (m === "camera" && camStream) camLoop();
+  requestAnimationFrame(refreshAll);
+}
+
+// ================================================================== วิดีโอ
+const video = $("#video"), vStage = $("#vStage");
+let vUrl = null, vPlaying = false, vToken = 0, seeking = false;
+const rec = new Map();
+
+$("#vPick").onclick = $("#vChange").onclick = () => $("#vFile").click();
+$("#vFile").addEventListener("change", (e) => { if (e.target.files[0]) loadVideo(e.target.files[0]); e.target.value = ""; });
+vStage.addEventListener("dragover", (e) => { e.preventDefault(); vStage.classList.add("drag"); });
+vStage.addEventListener("dragleave", () => vStage.classList.remove("drag"));
+vStage.addEventListener("drop", (e) => {
+  e.preventDefault(); vStage.classList.remove("drag");
+  const f = [...e.dataTransfer.files].find((f) => f.type.startsWith("video/"));
+  f ? loadVideo(f) : toast("ไฟล์นี้ไม่ใช่วิดีโอ");
+});
+function loadVideo(file) {
+  stopVideo();
+  if (vUrl) URL.revokeObjectURL(vUrl);
+  vUrl = URL.createObjectURL(file); video.dataset.name = file.name;
+  rec.clear(); S.last.video = null;
+  video.src = vUrl; video.load();
+}
+video.addEventListener("loadedmetadata", () => {
+  vStage.classList.add("has"); fitStage(vStage, video.videoWidth, video.videoHeight);
+  $("#vSeek").max = video.duration || 0; $("#vSeek").disabled = false; $("#vPlay").disabled = false; $("#vSnap").disabled = false;
+  $("#tlBox").classList.remove("hidden"); updTime(); requestAnimationFrame(refreshAll);
+});
+video.addEventListener("loadeddata", () => detectVideoNow());
+video.addEventListener("error", () => toast("เปิดวิดีโอนี้ไม่ได้ ลองใช้ไฟล์ .mp4", 4000));
+video.addEventListener("timeupdate", updTime);
+video.addEventListener("seeked", () => { if (!vPlaying) detectVideoNow(); });
+video.addEventListener("ended", () => { if (S.vMode === "real") stopVideo(); });
+function updTime() {
+  $("#vTime").textContent = `${fmt(video.currentTime)} / ${fmt(video.duration)}`;
+  if (!seeking) $("#vSeek").value = video.currentTime;
+  drawTL();
+}
+$("#vSeek").addEventListener("input", (e) => { seeking = true; if (vPlaying) stopVideo(); video.currentTime = parseFloat(e.target.value); });
+$("#vSeek").addEventListener("change", () => (seeking = false));
+$("#vPlay").onclick = () => (vPlaying ? stopVideo() : startVideo());
+document.querySelectorAll("#vModeSeg button").forEach((b) => b.addEventListener("click", () => {
+  const was = vPlaying; stopVideo(); S.vMode = b.dataset.v; save(); paintVMode(); if (was) startVideo();
+}));
+function paintVMode() {
+  document.querySelectorAll("#vModeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.vMode));
+  $("#vModeNote").textContent = S.vMode === "sync"
+    ? "โหมดทีละภาพ: วิดีโอจะเดินช้าลง เพื่อรอให้ AI คิดเสร็จทุกภาพ กรอบจึงตรงกับภาพเสมอ"
+    : "โหมดความเร็วจริง: วิดีโอเล่นปกติ แต่ถ้า AI คิดไม่ทัน กรอบจะช้ากว่าภาพเล็กน้อย";
+}
+function setPlayIcon(p) { $("#icPlay").classList.toggle("hidden", p); $("#icPause").classList.toggle("hidden", !p); $("#vThink").classList.toggle("on", p); }
+
+async function detectVideoFrame() {
+  const [w, h] = [video.videoWidth, video.videoHeight];
+  if (!w) return;
+  const t = video.currentTime;
+  const res = await detect(video, w, h);
+  res.t = t; S.last.video = res; addRec(t, res);
+  overlay($("#vOv"), video, res);
+  if (S.mode === "video") renderCounts();
+}
+let vOnce = false;
+async function detectVideoNow() {
+  if (!AI.session || vOnce) return;
+  vOnce = true;
+  try { await detectVideoFrame(); } catch (e) { toast("AI ตรวจไม่สำเร็จ: " + e.message); } finally { vOnce = false; }
+}
+function seekTo(t) {
+  return new Promise((r) => {
+    const done = () => { video.removeEventListener("seeked", done); r(); };
+    video.addEventListener("seeked", done); video.currentTime = t;
+  });
+}
+async function startVideo() {
+  if (!video.src || !AI.session) return;
+  if (video.ended || video.currentTime >= video.duration - 0.05) await seekTo(0);
+  vPlaying = true; const my = ++vToken; setPlayIcon(true);
+  if (S.vMode === "sync") {
+    video.pause();
+    const STEP = 0.2;
+    while (vPlaying && my === vToken) {
+      try { await detectVideoFrame(); } catch (e) { toast("AI ตรวจไม่สำเร็จ: " + e.message); break; }
+      if (!vPlaying || my !== vToken) break;
+      if (video.currentTime >= video.duration - 0.01) break;
+      await seekTo(Math.min(video.duration, video.currentTime + STEP));
+    }
+    if (my === vToken) stopVideo();
+  } else {
+    try { await video.play(); } catch (e) {}
+    while (vPlaying && my === vToken && !video.paused && !video.ended) {
+      try { await detectVideoFrame(); } catch (e) { toast("AI ตรวจไม่สำเร็จ: " + e.message); await sleep(1000); }
+    }
+  }
+}
+function stopVideo() {
+  vPlaying = false; vToken++; setPlayIcon(false);
+  if (!video.paused) video.pause();
+}
+
+// ---------- ไทม์ไลน์
+function addRec(t, res) {
+  // เก็บแบบย่อ: ต่อ 1 query เก็บคลาสที่น่าจะเป็นที่สุด + ความมั่นใจ เพื่อคำนวณใหม่ได้เมื่อเลื่อนความมั่นใจ
+  const Q = AI.meta.num_queries, C = AI.meta.num_slots, cl = new Uint8Array(Q), pr = new Float32Array(Q);
+  for (let q = 0; q < Q; q++) {
+    let bc = 1, bl = -Infinity;
+    for (let c = 1; c < C; c++) if (res.logits[q * C + c] > bl) { bl = res.logits[q * C + c]; bc = c; }
+    cl[q] = bc; pr[q] = 1 / (1 + Math.exp(-bl));
+  }
+  rec.set(Math.round(t * 5) / 5, { cl, pr }); drawTL();
+}
+function recCounts(r) {
+  const c = {};
+  for (let q = 0; q < r.pr.length; q++) if (r.pr[q] >= S.conf) c[r.cl[q]] = (c[r.cl[q]] || 0) + 1;
+  return c;
+}
+function drawTL() {
+  const cv = $("#tl");
+  if ($("#tlBox").classList.contains("hidden") || !cv.clientWidth) return;
+  const dur = video.duration || 0, dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+  if (!dur) return;
+  ctx.fillStyle = "rgba(0,0,0,.07)"; ctx.fillRect(0, H / 2 - 0.5, W, 1);
+  const bw = Math.max(2, (0.2 / dur) * W);
+  const counted = [...rec].map(([t, r]) => [t, recCounts(r)]);
+  for (const [t, c] of counted) {
+    const x = (t / dur) * W - bw / 2;
+    ctx.fillStyle = "rgba(0,0,0,.08)"; ctx.fillRect(x, 0, bw, H);
+    [1, 2].forEach((id, i) => {
+      if (c[id] > 0) { ctx.fillStyle = hexA(cls(id).color, Math.min(1, 0.5 + c[id] * 0.15)); ctx.fillRect(x, i * (H / 2) + 4, bw, H / 2 - 8); }
+    });
+  }
+  ctx.fillStyle = "#16201b"; ctx.fillRect((video.currentTime / dur) * W - 1, 0, 2, H);
+  const n = rec.size;
+  $("#tlCover").textContent = `AI ตรวจไปแล้ว ${Math.min(100, Math.round((n / Math.max(1, Math.round(dur * 5))) * 100))}% ของวิดีโอ`;
+  const sorted = counted.sort((a, b) => a[0] - b[0]);
+  $("#tlSum").innerHTML = n ? [1, 2].map((id) => {
+    let hit = 0, mx = 0, first = null;
+    for (const [t, c] of sorted) { if (c[id] > 0) { hit++; if (first === null) first = t; } mx = Math.max(mx, c[id] || 0); }
+    return `<span><span class="dot" style="background:${cls(id).color}"></span><b>${esc(cls(id).name)}</b> เจอใน ${Math.round((hit / n) * 100)}% ของภาพ · มากสุด ${mx} จุด/ภาพ${first !== null ? ` · เจอครั้งแรก ${fmt(first)}` : ""}</span>`;
+  }).join("") : "";
+}
+$("#tl").addEventListener("click", (e) => {
+  if (!video.duration) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  if (vPlaying) stopVideo();
+  video.currentTime = ((e.clientX - r.left) / r.width) * video.duration;
+});
+$("#vSnap").onclick = async () => {
+  if (!video.videoWidth) return;
+  stopVideo();
+  await still(video, video.videoWidth, video.videoHeight, `วิดีโอ ${video.dataset.name || ""} @ ${fmt(video.currentTime)}`);
+};
+
+// ================================================================== กล้อง
+const cam = $("#cam"), cStage = $("#cStage");
+let camStream = null, camBusy = false;
+if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+  $("#camHelp").textContent = "เบราว์เซอร์จะยอมเปิดกล้องเฉพาะเว็บที่เป็น https:// เท่านั้น";
+$("#cStart").onclick = () => (camStream ? stopCam() : startCam($("#cDev").value));
+$("#cStartBig").onclick = () => startCam($("#cDev").value);
+$("#cDev").addEventListener("change", (e) => { if (camStream) startCam(e.target.value); });
+$("#cLive").addEventListener("change", (e) => { if (e.target.checked) camLoop(); else { S.last.camera = null; refreshAll(); } $("#cThink").classList.toggle("on", e.target.checked); });
+
+async function startCam(deviceId) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast("เปิดกล้องไม่ได้: ต้องเป็นเว็บ https://", 4000); return; }
+  stopCam(true);
+  const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: { ideal: "environment" }, ...size } });
+  } catch (e) {
+    camStream = null;
+    toast(e.name === "NotAllowedError" ? "ยังไม่ได้อนุญาตให้ใช้กล้อง กดรูปกล้องที่แถบที่อยู่เว็บเพื่ออนุญาต" : e.name === "NotFoundError" ? "ไม่พบกล้องในเครื่องนี้" : "เปิดกล้องไม่ได้: " + e.message, 5000);
+    return;
+  }
+  cam.srcObject = camStream;
+  try { await cam.play(); } catch (e) {}
+  $("#cStart").textContent = "ปิดกล้อง"; $("#cStart").classList.remove("go");
+  $("#cThink").classList.toggle("on", $("#cLive").checked);
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const cur = camStream.getVideoTracks()[0]?.getSettings().deviceId;
+    $("#cDev").innerHTML = devs.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? "selected" : ""}>${esc(d.label || "กล้อง " + (i + 1))}</option>`).join("");
+  } catch (e) {}
+  camLoop();
+}
+function stopCam(silent) {
+  if (camStream) camStream.getTracks().forEach((t) => t.stop());
+  camStream = null; cam.srcObject = null; cStage.classList.remove("has"); S.last.camera = null;
+  $("#cStart").textContent = "เปิดกล้อง"; $("#cStart").classList.add("go");
+  if (!silent) refreshAll();
+}
+cam.addEventListener("loadedmetadata", () => { cStage.classList.add("has"); fitStage(cStage, cam.videoWidth, cam.videoHeight); requestAnimationFrame(refreshAll); });
+async function camLoop() {
+  if (camBusy) return;
+  camBusy = true;
+  try {
+    while (S.mode === "camera" && camStream && $("#cLive").checked && !document.hidden && AI.session) {
+      if (!cam.videoWidth) { await sleep(100); continue; }
+      try {
+        const res = await detect(cam, cam.videoWidth, cam.videoHeight);
+        if (!camStream || !$("#cLive").checked) break;
+        S.last.camera = res; overlay($("#cOv"), cam, res); renderCounts();
+      } catch (e) { toast("AI ตรวจไม่สำเร็จ: " + e.message); await sleep(1500); }
+    }
+  } finally { camBusy = false; }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.mode === "camera") camLoop(); });
+$("#shutter").onclick = snap;
+async function snap() {
+  if (!camStream || !cam.videoWidth) return;
+  const f = $("#flash"); f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
+  const c = document.createElement("canvas"); c.width = cam.videoWidth; c.height = cam.videoHeight;
+  c.getContext("2d").drawImage(cam, 0, 0);
+  await still(c, c.width, c.height, "กล้อง");
+}
+$("#cUpload").onclick = () => $("#cFile").click();
+$("#cFile").addEventListener("change", async (e) => {
+  const files = [...e.target.files]; e.target.value = "";
+  for (const file of files) {
+    try { const bmp = await createImageBitmap(file); await still(bmp, bmp.width, bmp.height, file.name); bmp.close?.(); }
+    catch (err) { toast("เปิดรูป " + file.name + " ไม่ได้"); }
+  }
+});
+
+// ================================================================== เก็บภาพ + คลังภาพ
+async function still(src, w, h, source) {
+  if (!AI.session) return;
+  const [fw, fh] = fit(w, h, 2000);
+  const full = document.createElement("canvas"); full.width = fw; full.height = fh;
+  full.getContext("2d").drawImage(src, 0, 0, fw, fh);
+  toast("AI กำลังตรวจภาพนี้…", 15000);
+  let res;
+  try { res = await detect(full, fw, fh); } catch (e) { toast("AI ตรวจไม่สำเร็จ: " + e.message); return; }
+  const shot = { id: Date.now() + Math.random(), source, time: new Date(), w: fw, h: fh, raw: full.toDataURL("image/jpeg", 0.9), res };
+  shot.img = await annotate(shot);
+  S.shots.unshift(shot); renderGallery();
+  const c = countsOf(shot.res.dets);
+  toast("เก็บภาพแล้ว · " + [1, 2].map((id) => `${cls(id).name} ${c[id] || 0}`).join(" · "));
+}
+function annotate(shot) {
+  return new Promise((ok) => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas"); c.width = shot.w; c.height = shot.h;
+      const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+      drawBoxes(x, shot.res.dets, 1, 1, 0, 0, Math.max(3, Math.round(shot.w / 320)), Math.max(16, Math.round(shot.w / 45)));
+      ok(c.toDataURL("image/jpeg", 0.88));
+    };
+    im.src = shot.raw;
+  });
+}
+let gKey = "";
+function renderGallery() {
+  const key = JSON.stringify([S.classes, S.conf]);
+  if (key !== gKey && S.shots.length) {
+    gKey = key;
+    for (const s of S.shots) s.res.dets = decode(s.res);
+    Promise.all(S.shots.map(async (s) => (s.img = await annotate(s)))).then(renderGallery);
+    return;
+  }
+  gKey = key;
+  $("#gN").textContent = S.shots.length + " ภาพ";
+  $("#gEmpty").classList.toggle("hidden", S.shots.length > 0);
+  $("#gCsv").disabled = $("#gClear").disabled = !S.shots.length;
+  $("#gal").innerHTML = S.shots.map((s, i) => {
+    const c = countsOf(s.res.dets), ids = [1, 2].filter((id) => c[id]);
+    const chips = ids.length ? ids.map((id) => `<span class="cp" style="background:${cls(id).color}">${esc(cls(id).name)} ${c[id]}</span>`).join("") : `<span class="cp none">ไม่เจออะไร</span>`;
+    return `<div class="shot" data-i="${i}"><img src="${s.img}" alt="ภาพที่ ${S.shots.length - i}" data-a="view">
+      <div class="m"><div class="src" title="${esc(s.source)}">#${S.shots.length - i} · ${esc(s.source)} · ${s.time.toLocaleTimeString("th-TH")}</div>
+      <div class="chips">${chips}</div>
+      <div class="b"><button class="btn" data-a="dl">ดาวน์โหลด</button><button class="btn danger" data-a="del">ลบ</button></div></div></div>`;
+  }).join("");
+}
+$("#gal").addEventListener("click", (e) => {
+  const a = e.target.dataset.a; if (!a) return;
+  const i = +e.target.closest(".shot").dataset.i, s = S.shots[i];
+  if (a === "dl") dl(s.img, `ai_${stamp(s.time)}_${S.shots.length - i}.jpg`);
+  if (a === "del") { S.shots.splice(i, 1); renderGallery(); }
+  if (a === "view") { $("#lb img").src = s.img; $("#lb").classList.add("on"); }
+});
+$("#lb").onclick = () => $("#lb").classList.remove("on");
+$("#gClear").onclick = () => { if (confirm("ลบภาพที่เก็บไว้ทั้งหมด?")) { S.shots = []; renderGallery(); } };
+$("#gCsv").onclick = () => {
+  const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
+  const head = ["ลำดับ", "ที่มา", "เวลา", cls(1).name, cls(2).name, "รวม", "ความมั่นใจขั้นต่ำ", "รายละเอียด (ชื่อ:ความมั่นใจ@x1,y1,x2,y2)"];
+  const rows = S.shots.slice().reverse().map((s, i) => {
+    const c = countsOf(s.res.dets);
+    return [i + 1, s.source, s.time.toLocaleString("th-TH"), c[1] || 0, c[2] || 0, s.res.dets.length, S.conf,
+      s.res.dets.map((d) => `${cls(d.class_id).name}:${d.score.toFixed(2)}@${d.box.map(Math.round).join(",")}`).join(" | ")];
+  });
+  dl(URL.createObjectURL(new Blob(["﻿" + [head, ...rows].map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" })), `ผลAI_${stamp(new Date())}.csv`);
+};
+function dl(url, name) { const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+function stamp(d) { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; }
+
+// ================================================================== ตั้งค่าครู
+const dlg = $("#teacher");
+$("#openTeacher").onclick = () => { paintTeacher(); dlg.showModal(); };
+$("#tClose").onclick = () => dlg.close();
+function paintTeacher() {
+  $("#tPreset").value = S.preset; $("#tTitle").value = S.title; $("#tAlert").value = S.alertMsg;
+  $("#tClasses").innerHTML = [1, 2].map((id) => `<div class="crow" data-id="${id}"><span class="id">id ${id}</span>
+    <input type="color" value="${cls(id).color}" data-k="color" aria-label="สี id ${id}">
+    <input type="text" value="${esc(cls(id).name)}" data-k="name" maxlength="40" aria-label="ชื่อ id ${id}">
+    <label class="tog" style="font-size:14px"><input type="checkbox" data-k="alert" ${cls(id).alert ? "checked" : ""}>เตือน</label></div>`).join("");
+  document.querySelectorAll('input[name="eng"]').forEach((r) => (r.checked = r.value === S.engine));
+  $("#tSys").innerHTML = `เครื่องคิดตอนนี้: <b>${esc(AI.ep || "-")}</b> · ใช้หลายคอร์: ${window.crossOriginIsolated ? "ได้" : "ไม่ได้ (ช้ากว่า)"} · คอร์ในเครื่อง: ${navigator.hardwareConcurrency || "?"} · การ์ดจอ WebGPU: ${navigator.gpu ? "มี" : "ไม่มี"} · โมเดล: ${esc(AI.meta?.name || "")} ${AI.meta ? (AI.meta.total / 1e6).toFixed(0) + " MB" : ""}`;
+  paintLink();
+}
+function paintLink() {
+  const u = new URL(location.href.split("?")[0]);
+  if (S.preset !== "custom") u.searchParams.set("preset", S.preset);
+  else { u.searchParams.set("n1", cls(1).name); u.searchParams.set("n2", cls(2).name); }
+  if (S.preset === "custom" || S.title !== PRESETS[S.preset]?.title) u.searchParams.set("t", S.title);
+  if (S.preset === "custom" || S.alertMsg !== PRESETS[S.preset]?.alertMsg) u.searchParams.set("a", S.alertMsg);
+  u.searchParams.set("conf", S.conf);
+  $("#tLink").value = u.href;
+}
+$("#tPreset").addEventListener("change", (e) => {
+  S.preset = e.target.value;
+  if (PRESETS[S.preset]) { const p = PRESETS[S.preset]; S.classes = clone(p.classes); S.title = p.title; S.alertMsg = p.alertMsg; }
+  save(); paintTeacher(); refreshAll();
+});
+$("#tClasses").addEventListener("input", (e) => {
+  const row = e.target.closest(".crow"); if (!row) return;
+  const id = row.dataset.id, k = e.target.dataset.k;
+  S.classes[id][k] = k === "alert" ? e.target.checked : e.target.value;
+  S.preset = "custom"; $("#tPreset").value = "custom"; save(); paintLink(); refreshAll();
+});
+$("#tTitle").addEventListener("input", (e) => { S.title = e.target.value; save(); paintLink(); applyTexts(); });
+$("#tAlert").addEventListener("input", (e) => { S.alertMsg = e.target.value; save(); paintLink(); renderCounts(); });
+document.querySelectorAll('input[name="eng"]').forEach((r) => r.addEventListener("change", () => {
+  if (r.value === S.engine) return;
+  S.engine = r.value; save(); toast("กำลังโหลดหน้าใหม่…"); setTimeout(() => location.reload(), 400);
+}));
+$("#tCopy").onclick = async () => { try { await navigator.clipboard.writeText($("#tLink").value); toast("คัดลอกลิงก์แล้ว"); } catch (e) { $("#tLink").select(); toast("กด Ctrl+C เพื่อคัดลอก"); } };
+$("#tReset").onclick = () => {
+  const p = PRESETS.rice; Object.assign(S, { preset: "rice", title: p.title, alertMsg: p.alertMsg, classes: clone(p.classes), conf: 0.5 });
+  save(); paintTeacher(); refreshAll();
+};
+$("#tClearCache").onclick = async () => {
+  if (!confirm("ลบไฟล์โมเดลที่เก็บไว้ในเครื่องนี้ แล้วดาวน์โหลดใหม่?")) return;
+  try { for (const k of await caches.keys()) if (k.startsWith("ai-")) await caches.delete(k); } catch (e) {}
+  location.reload();
+};
+
+// ------------------------------------------------------------------ คีย์ลัด + เริ่มต้น
+document.addEventListener("keydown", (e) => {
+  if (dlg.open || e.target.matches("input,select,textarea,button")) return;
+  if (e.code === "Space" && S.mode === "video") { e.preventDefault(); vPlaying ? stopVideo() : startVideo(); }
+  if (e.code === "Enter" && S.mode === "camera") { e.preventDefault(); snap(); }
+  if (e.code === "Escape") $("#lb").classList.remove("on");
+});
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(refreshAll, 100); });
+
+paintVMode(); applyTexts(); renderCounts(); renderGallery();
+initAI();
+window.__ai = AI; window.__S = S;
+}
+</script>
+</body>
+</html>
