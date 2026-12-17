@@ -20,25 +20,25 @@
  ],
  "parts": [
   {
-   "url": "model/rfdetr.onnx.part0",
+   "url": "rfdetr.onnx.part0",
    "size": 20000000
   },
   {
-   "url": "model/rfdetr.onnx.part1",
+   "url": "rfdetr.onnx.part1",
    "size": 20000000
   },
   {
-   "url": "model/rfdetr.onnx.part2",
+   "url": "rfdetr.onnx.part2",
    "size": 17386094
   }
  ],
  "gpu_wasm_parts": [
   {
-   "url": "ort/ort-wasm-simd-threaded.asyncify.wasm.part0",
+   "url": "ort-wasm-simd-threaded.asyncify.wasm.part0",
    "size": 20000000
   },
   {
-   "url": "ort/ort-wasm-simd-threaded.asyncify.wasm.part1",
+   "url": "ort-wasm-simd-threaded.asyncify.wasm.part1",
    "size": 8747738
   }
  ],
