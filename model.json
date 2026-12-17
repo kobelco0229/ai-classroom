@@ -1,0 +1,53 @@
+{
+ "version": "rfdetr-small-fp16w-1",
+ "name": "RF-DETR Small",
+ "input": 512,
+ "means": [
+  0.485,
+  0.456,
+  0.406
+ ],
+ "stds": [
+  0.229,
+  0.224,
+  0.225
+ ],
+ "num_queries": 300,
+ "num_slots": 3,
+ "class_ids": [
+  1,
+  2
+ ],
+ "parts": [
+  {
+   "url": "model/rfdetr.onnx.part0",
+   "size": 20000000
+  },
+  {
+   "url": "model/rfdetr.onnx.part1",
+   "size": 20000000
+  },
+  {
+   "url": "model/rfdetr.onnx.part2",
+   "size": 17386094
+  }
+ ],
+ "gpu_wasm_parts": [
+  {
+   "url": "ort/ort-wasm-simd-threaded.asyncify.wasm.part0",
+   "size": 20000000
+  },
+  {
+   "url": "ort/ort-wasm-simd-threaded.asyncify.wasm.part1",
+   "size": 8747738
+  }
+ ],
+ "check_top5": [
+  0.29709,
+  0.10266,
+  0.09977,
+  0.09071,
+  0.08992
+ ],
+ "total": 57386094
+}
